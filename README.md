@@ -1,11 +1,10 @@
 # Desktop Fresh Install Script
 
-A comprehensive Bash script designed to automate the post-installation setup of a Linux desktop (specifically tailored for Linux Mint/Ubuntu-based systems). This script handles system updates, driver installations, and software provisioning to get your machine ready for daily use and gaming.
+A comprehensive Bash script designed to automate the post-installation setup of a Linux desktop (specifically tailored for Ubuntu and Linux Mint). This script handles system updates, driver installations, and software provisioning to get your machine ready for daily use and gaming.
 
 ## Features
 
 *   **System Maintenance**: Performs full system updates, upgrades, and cleanup (autoremove/autoclean).
-*   **Kernel Management**: Scans for and allows interactive selection of available OEM kernels.
 *   **Nvidia Drivers**: Automatically detects available proprietary Nvidia drivers and offers an interactive menu for installation.
 *   **Flatpak Integration**: Installs Flatpak, adds the Flathub repository, and installs selected Flatpak applications.
 *   **Software Installation**: Installs a curated list of essential system utilities and applications.
@@ -13,9 +12,11 @@ A comprehensive Bash script designed to automate the post-installation setup of 
 
 ## Prerequisites
 
-*   A Debian-based Linux distribution (tested on Linux Mint/Ubuntu).
+*   Ubuntu or Linux Mint.
 *   `sudo` privileges.
 *   Internet connection.
+*   An interactive terminal.
+*   The `apt` and `add-apt-repository` commands. NVIDIA driver detection is skipped if `ubuntu-drivers` is unavailable.
 
 ## Usage
 
@@ -35,15 +36,18 @@ A comprehensive Bash script designed to automate the post-installation setup of 
     ./fresh.sh
     ```
 
-Follow the on-screen prompts to select your preferred kernel and graphics drivers.
+Follow the on-screen prompts to select your preferred graphics driver.
+The script also asks whether existing NVIDIA packages should be purged.
+The script checks these prerequisites before making system changes and exits if any are missing.
 
 ## Installed Software
 
 ### System Utilities & Tools
 *   **btop**: Resource monitor
-*   **git**, **wget**, **curl**: Essential command-line tools
+*   **git**, **curl**, **jq**: Essential command-line tools
 *   **openssh-server**: SSH connectivity
 *   **virt-manager**: Virtual machine management
+*   **resolvconf**: DNS resolution configuration
 *   **wireguard** & **wireguard-tools**: VPN support
 *   **nemo-image-converter** & **nemo-media-columns**: File manager enhancements
 *   **gnome-console**: Terminal emulator
@@ -68,4 +72,4 @@ You can easily customize the software to be installed by editing the `packages` 
 
 ## Disclaimer
 
-This script performs system-level changes, including kernel and driver installations. Please review the code before running it on your system. Use at your own risk.
+This script performs system-level changes, including driver and package installations. Please review the code before running it on your system. Use at your own risk.
