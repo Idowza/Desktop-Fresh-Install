@@ -50,32 +50,6 @@ update_system() {
 echo "Performing initial system update..."
 update_system
 
-# --- OEM Kernel Selection ---
-# Present a menu of available OEM kernels for the user to choose from.
-echo "Searching for available OEM kernels..."
-mapfile -t oem_kernels < <(apt-cache search linux-oem-2 | grep -o 'linux-oem-2[0-9.]\+[a-z]\?' | sort -u)
-
-if [ ${#oem_kernels[@]} -eq 0 ]; then
-    echo "No OEM kernels found. Please ensure your repositories are configured correctly."
-    kernvar=""
-else
-    echo "Please select which OEM kernel to install:"
-    select kern_choice in "${oem_kernels[@]}" "Skip"; do
-        if [[ -n "$kern_choice" ]]; then
-            if [[ "$kern_choice" == "Skip" ]]; then
-                echo "Skipping OEM kernel installation."
-                kernvar=""
-                break
-            fi
-            kernvar="$kern_choice"
-            echo "Selected kernel: $kernvar"
-            break
-        else
-            echo "Invalid selection. Please try again."
-        fi
-    done
-fi
-
 # --- Nvidia Driver Management ---
 # Purge any existing Nvidia drivers to ensure a clean installation.
 echo "Purging existing Nvidia drivers..."
@@ -137,11 +111,6 @@ packages=(
   "gnome-console"
   "adb"
 )
-
-# Add kernel to packages if selected
-if [[ -n "$kernvar" ]]; then
-  packages+=("$kernvar")
-fi
 
 # Install Packages
 echo "Installing packages..."
