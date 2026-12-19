@@ -58,6 +58,9 @@ preflight_checks() {
     echo "Sudo access is required." >&2
     exit 1
   fi
+
+  # Keep sudo alive for the duration of the script
+  while true; do sudo -n true; sleep 60; kill -0 "$$" || exit; done 2>/dev/null &
 }
 
 echo "Checking system prerequisites..."
@@ -98,16 +101,69 @@ install_deb() {
     record_failure "$name download"
     return 1
   fi
-  if ! sudo dpkg -i "$destination"; then
+  if ! sudo apt install -y "$destination"; then
     echo "Failed to install $name."
     record_failure "$name installation"
     return 1
   fi
-  if ! sudo apt install -f -y; then
-    echo "Failed to resolve dependencies for $name."
-    record_failure "$name dependencies"
+}
+
+download_github_release() {
+  local name=$1
+  local repo=$2
+  local pattern=$3
+  local dest_dir=$4
+
+  echo "Fetching latest $name release from GitHub..."
+  local download_url
+  download_url=$(curl -fsSL --retry 3 "https://api.github.com/repos/${repo}/releases/latest" \
+    | jq -r --arg pat "$pattern" '.assets[] | select(.name | test($pat)) | .browser_download_url' \
+    | head -n 1)
+
+  if [[ -z "$download_url" ]]; then
+    echo "Could not find a matching release asset for $name."
+    record_failure "$name GitHub lookup"
     return 1
   fi
+
+  local filename
+  filename=$(basename "$download_url")
+  mkdir -p "$dest_dir"
+
+  if ! curl -fL --retry 3 -o "${dest_dir}/${filename}" "$download_url"; then
+    echo "Failed to download $name."
+    record_failure "$name download"
+    return 1
+  fi
+
+  echo "Downloaded ${filename} to ${dest_dir}"
+
+  if [[ "$filename" == *.deb ]]; then
+    if ! sudo apt install -y "${dest_dir}/${filename}"; then
+      echo "Failed to install $name."
+      record_failure "$name installation"
+      return 1
+    fi
+    rm -f -- "${dest_dir}/${filename}"
+  fi
+}
+
+install_signal() {
+  echo "Installing Signal Desktop..."
+  if ! curl -fsSL --retry 3 https://updates.signal.org/desktop/apt/keys.asc | gpg --dearmor | sudo tee /usr/share/keyrings/signal-desktop-keyring.gpg > /dev/null; then
+    echo "Failed to install Signal signing key."
+    record_failure "Signal Desktop signing key"
+    return 1
+  fi
+
+  if ! curl -fsSL --retry 3 https://updates.signal.org/static/desktop/apt/signal-desktop.sources | sudo tee /etc/apt/sources.list.d/signal-desktop.sources > /dev/null; then
+    echo "Failed to add Signal repository."
+    record_failure "Signal Desktop repository"
+    return 1
+  fi
+
+  sudo apt update -y
+  install_package "signal-desktop"
 }
 
 # Create a function for updating the system and removing unnecessary packages
@@ -117,11 +173,14 @@ update_system() {
   if command -v flatpak &> /dev/null; then
     sudo flatpak update -y
   fi
-  sudo apt autoremove -y
   sudo apt autoclean -y
   sudo apt autopurge -y
   sudo apt install -f -y
 }
+
+# Ensure 32-bit architecture is enabled for Steam
+sudo dpkg --add-architecture i386
+
 # Initial system update
 echo "Performing initial system update..."
 update_system
@@ -138,7 +197,7 @@ fi
 
 # Install repositories
 echo "Adding repositories..."
-sudo add-apt-repository -y ppa:graphics-drivers
+sudo add-apt-repository -y ppa:graphics-drivers/ppa
 sudo add-apt-repository -y ppa:papirus/papirus
 
 # Update package lists after adding repositories
@@ -150,7 +209,7 @@ sudo apt install -y flatpak
 sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 
 # --- Nvidia Driver Selection ---
-# Find and list available proprietary Nvidia drivers for user selection.
+# Find and list available Nvidia drivers (including open kernel modules) for user selection.
 echo "Searching for available Nvidia drivers..."
 if ! command -v ubuntu-drivers >/dev/null 2>&1; then
   echo "ubuntu-drivers is not installed. Skipping Nvidia driver installation."
@@ -158,27 +217,27 @@ else
   if ! driver_output=$(ubuntu-drivers devices); then
     echo "Unable to detect Nvidia drivers. Skipping Nvidia driver installation."
   else
-    mapfile -t nvidia_drivers < <(printf '%s\n' "$driver_output" | grep 'driver\s*:\s*nvidia-driver' | grep -v 'open' | awk '{print $3}' | sort -u)
+    mapfile -t nvidia_drivers < <(printf '%s\n' "$driver_output" | grep 'driver\s*:\s*nvidia-driver' | awk '{print $3}' | sort -u)
     if [ ${#nvidia_drivers[@]} -eq 0 ]; then
-      echo "No proprietary Nvidia drivers found. You might want to check your hardware or repository configuration."
+      echo "No Nvidia drivers found. You might want to check your hardware or repository configuration."
       echo "Skipping Nvidia driver installation."
     else
-    echo "Please select which Nvidia driver to install:"
-    select driver_choice in "${nvidia_drivers[@]}" "Skip"; do
+      echo "Please select which Nvidia driver to install:"
+      select driver_choice in "${nvidia_drivers[@]}" "Skip"; do
         if [[ -n "$driver_choice" ]]; then
-            if [[ "$driver_choice" == "Skip" ]]; then
-                echo "Skipping Nvidia driver installation."
-                break
-            fi
-            echo "Selected driver: $driver_choice"
-            install_package "$driver_choice"
+          if [[ "$driver_choice" == "Skip" ]]; then
+            echo "Skipping Nvidia driver installation."
             break
+          fi
+          echo "Selected driver: $driver_choice"
+          install_package "$driver_choice"
+          break
         else
-            echo "Invalid selection. Please try again."
+          echo "Invalid selection. Please try again."
         fi
-    done
-        fi
-      fi
+      done
+    fi
+  fi
 fi
 
 # List of packages to install
@@ -187,7 +246,6 @@ packages=(
   "nemo-media-columns"
   "openssh-server"
   "virt-manager"
-  "resolvconf"
   "wireguard"
   "wireguard-tools"
   "btop"
@@ -211,7 +269,6 @@ echo "Packages installed successfully."
 flatpaks=(
   "com.github.tchx84.Flatseal"
   "net.davidotek.pupgui2"
-  "tv.plex.PlexDesktop"
   "org.gimp.GIMP"
   "org.remmina.Remmina"
 )
@@ -224,26 +281,16 @@ done
 
 echo "Flatpaks installed successfully."
 
+# Install Signal Desktop from official repository
+install_signal || true
+
+# Download latest prebuilt Linux release of scrcpy to ~/Downloads
+download_github_release "scrcpy" "Genymobile/scrcpy" "^scrcpy-linux-x86_64-.*\.tar\.gz$" "$HOME/Downloads" || true
+
 # Download and install the latest version of Steam from the official website
 echo "Installing Steam..."
 STEAM_DEB=$(mktemp "${TMPDIR:-/tmp}/steam.XXXXXX.deb")
 install_deb "Steam" "https://steamcdn-a.akamaihd.net/client/installer/steam.deb" "$STEAM_DEB" || true
-
-# Download latest scrcpy to Downloads
-echo "Downloading latest scrcpy to Downloads..."
-SCRCPY_VERSION=$(curl -fsSL --retry 3 https://api.github.com/repos/Genymobile/scrcpy/releases/latest | jq -r '.tag_name // empty' || true)
-if [[ -n "$SCRCPY_VERSION" ]]; then
-  mkdir -p "$HOME/Downloads"
-  if curl -fL --retry 3 -o "$HOME/Downloads/scrcpy-${SCRCPY_VERSION}.tar.gz" "https://github.com/Genymobile/scrcpy/archive/refs/tags/${SCRCPY_VERSION}.tar.gz"; then
-    echo "Downloaded scrcpy ${SCRCPY_VERSION} to $HOME/Downloads"
-  else
-    echo "Failed to download scrcpy ${SCRCPY_VERSION}."
-    record_failure "scrcpy download"
-  fi
-else
-  echo "Failed to fetch latest scrcpy version."
-  record_failure "scrcpy version lookup"
-fi
 
 # Download and install the latest version of VS Code
 echo "Installing VS Code..."
